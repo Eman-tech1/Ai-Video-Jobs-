@@ -369,7 +369,7 @@ function showError(msg) {
   $loadingState.classList.add('hidden');
   $errorState.classList.remove('hidden');
   $emptyState.classList.add('hidden');
-  $errorMessage.textContent = msg || 'Something went wrong. Is the server running?';
+  $errorMessage.textContent = msg || 'Could not load jobs. Please check your connection.';
 }
 
 function showEmpty() {
@@ -453,9 +453,17 @@ function renderJobsBatch() {
 }
 
 // ─── Fetch Jobs from API ──────────────────────
-async function fetchJobs(forceRefresh = false) {
+async function fetchJobs(forceRefresh = false, isRetry = false) {
   showLoading();
   setStatus('connecting');
+
+  // Update loading message for retries
+  const $loadingText = document.querySelector('.loading-text');
+  if ($loadingText) {
+    $loadingText.textContent = isRetry
+      ? 'Server is waking up, please wait...'
+      : 'Surfing the web for AI video jobs...';
+  }
 
   try {
     if (forceRefresh) {
@@ -475,7 +483,6 @@ async function fetchJobs(forceRefresh = false) {
     if (!res.ok) throw new Error(`Server error: ${res.status}`);
 
     const data = await res.json();
-
     if (!data.success) throw new Error(data.error || 'Unknown error');
 
     state.allJobs = data.jobs || [];
@@ -487,9 +494,16 @@ async function fetchJobs(forceRefresh = false) {
     console.error('Fetch error:', err);
     setStatus('offline');
     const isTimeout = err.name === 'AbortError';
+
+    // Auto-retry once if it's the first attempt and it timed out
+    if (isTimeout && !isRetry) {
+      console.log('Timeout on first attempt — auto-retrying once...');
+      return fetchJobs(forceRefresh, true);
+    }
+
     showError(
       isTimeout
-        ? 'Server is waking up — please wait a moment and try again.'
+        ? 'Server took too long to respond. Please tap “Try Again”.'
         : 'Could not load jobs. Please check your connection and try again.'
     );
   }
@@ -526,16 +540,26 @@ function renderBookmarksPanel() {
     $bookmarksGrid.innerHTML = '<p style="color:var(--text-3);padding:20px;grid-column:1/-1">No saved jobs yet. Click the bookmark icon on any job card to save it.</p>';
     return;
   }
+  if (state.allJobs.length === 0) {
+    $bookmarksGrid.innerHTML = '<p style="color:var(--text-3);padding:20px;grid-column:1/-1">Load jobs first, then your saved ones will appear here.</p>';
+    return;
+  }
   const savedJobs = state.allJobs.filter(j => state.bookmarks.has(j.id));
+  if (savedJobs.length === 0) {
+    $bookmarksGrid.innerHTML = '<p style="color:var(--text-3);padding:20px;grid-column:1/-1">Your saved jobs are not in the current search results. Try refreshing.</p>';
+    return;
+  }
   savedJobs.forEach(job => $bookmarksGrid.appendChild(createJobCard(job)));
 }
 
-// ─── Check server status ──────────────────────
+// ─── Check server status ────────────────────
 async function checkStatus() {
   try {
-    const res = await fetch(`${API_BASE}/status`);
-    const data = await res.json();
-    return data;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(`${API_BASE}/status`, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
   } catch {
     return null;
   }

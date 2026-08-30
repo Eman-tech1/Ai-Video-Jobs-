@@ -21,24 +21,29 @@ app.get('/', (req, res) => {
 
 // ─── Helpers ────────────────────────────────────────────────
 
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+// Safe description truncator — strips HTML, clips at maxLen, adds ... only if clipped
+function truncate(str, maxLen = 200) {
+  if (!str) return '';
+  const clean = String(str).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  return clean.length > maxLen ? clean.substring(0, maxLen) + '...' : clean;
+}
 
 function normalizeJob(job) {
   return {
-    id: job.id || Math.random().toString(36).substr(2, 9),
-    title: job.title || 'Untitled',
-    company: job.company || 'Unknown Company',
+    id: job.id || `job-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+    title: (job.title || 'Untitled').trim(),
+    company: (job.company || 'Unknown Company').trim(),
     location: job.location || 'Remote',
     type: job.type || 'Remote',
     platform: job.platform || 'Other',
-    platformColor: job.platformColor || '#6366f1',
+    platformColor: job.platformColor || '#6b7280',
     salary: job.salary || null,
-    tags: job.tags || [],
+    tags: Array.isArray(job.tags) ? job.tags.filter(Boolean) : [],
     description: job.description || '',
     url: job.url || '#',
     postedAt: job.postedAt || new Date().toISOString(),
     logo: job.logo || null,
-    isFreelance: job.isFreelance || false,
+    isFreelance: !!job.isFreelance,
   };
 }
 
@@ -77,8 +82,8 @@ async function fetchRemotiveJobs(query) {
         platformColor: '#10b981',
         salary: j.salary || null,
         tags: j.tags || [],
-        description: j.description?.replace(/<[^>]*>/g, '').substring(0, 200) + '...',
-        url: j.url,
+        description: truncate(j.description),
+        url: j.url || '#',
         postedAt: j.publication_date,
         logo: j.company_logo,
         isFreelance: false,
@@ -110,8 +115,8 @@ async function fetchRemoteOKJobs(query) {
         platformColor: '#06b6d4',
         salary: j.salary || null,
         tags: j.tags || [],
-        description: (j.description || '').replace(/<[^>]*>/g, '').substring(0, 200) + '...',
-        url: j.url,
+        description: truncate(j.description),
+        url: j.url || '#',
         postedAt: j.date,
         logo: j.company_logo,
         isFreelance: false,
@@ -142,8 +147,9 @@ async function fetchUpworkJobs(query) {
       const link = item.link?.[0] || '#';
       const pubDate = item.pubDate?.[0] || new Date().toISOString();
       const budget = item['budget']?.[0] || null;
+      const safeLink = link && link !== '#' ? link : '';
       return normalizeJob({
-        id: `upwork-${Buffer.from(link).toString('base64').substring(0, 12)}`,
+        id: `upwork-${safeLink ? Buffer.from(safeLink).toString('base64').substring(0, 12) : Date.now()}`,
         title,
         company: 'Upwork Client',
         location: 'Remote',
@@ -151,9 +157,9 @@ async function fetchUpworkJobs(query) {
         platform: 'Upwork',
         platformColor: '#14a800',
         salary: budget,
-        tags: ['freelance', 'ai', 'video'],
-        description: desc,
-        url: link,
+        tags: ['freelance', 'video'],
+        description: truncate(desc),
+        url: safeLink || '#',
         postedAt: pubDate,
         isFreelance: true,
       });
@@ -187,9 +193,11 @@ async function fetchFreelancerJobs(query) {
         type: 'Freelance',
         platform: 'Freelancer',
         platformColor: '#ff6c37',
-        salary: p.budget?.minimum ? `$${p.budget.minimum} - $${p.budget.maximum}` : null,
-        tags: p.jobs?.map(j => j.name) || ['freelance'],
-        description: (p.description || '').substring(0, 200) + '...',
+        salary: (p.budget?.minimum && p.budget?.maximum)
+          ? `$${p.budget.minimum} - $${p.budget.maximum}`
+          : null,
+        tags: p.jobs?.map(j => j.name).filter(Boolean) || ['freelance'],
+        description: truncate(p.description),
         url: `https://www.freelancer.com/projects/${p.seo_url}`,
         postedAt: new Date(p.time_submitted * 1000).toISOString(),
         isFreelance: true,
@@ -259,17 +267,19 @@ async function fetchWWRJobs() {
         const title = item.title?.[0] || '';
         const region = item.region?.[0] || 'Worldwide';
         const desc = (item.description?.[0] || '').replace(/<[^>]*>/g, '').substring(0, 200) + '...';
-        const link = item.link?.[0] || '#';
+        const rawLink = item.link?.[0] || '#';
+        // Some RSS feeds return absolute URLs, others return paths
+        const fullUrl = rawLink.startsWith('http') ? rawLink : `https://weworkremotely.com${rawLink}`;
         return normalizeJob({
-          id: `wwr-${Buffer.from(link).toString('base64').substring(0, 12)}`,
+          id: `wwr-${rawLink !== '#' ? Buffer.from(rawLink).toString('base64').substring(0, 12) : Date.now()}`,
           title: title.replace(/^[\w\W]+?:/, '').trim(),
           company: title.split(':')[0]?.trim() || 'WWR Company',
           location: region,
           type: 'Remote',
           platform: 'WeWorkRemotely',
           platformColor: '#1d72aa',
-          description: desc,
-          url: `https://weworkremotely.com${link}`,
+          description: truncate(desc),
+          url: fullUrl,
           postedAt: item.pubDate?.[0] || new Date().toISOString(),
           tags: ['remote', 'design'],
           isFreelance: false,
@@ -299,9 +309,11 @@ async function fetchJobicyJobs(query) {
         type: 'Remote',
         platform: 'Jobicy',
         platformColor: '#f97316',
-        salary: j.annualSalaryMin ? `$${Number(j.annualSalaryMin).toLocaleString()} - $${Number(j.annualSalaryMax).toLocaleString()}` : null,
-        tags: j.jobIndustry || [],
-        description: (j.jobExcerpt || '').replace(/<[^>]*>/g, '').substring(0, 200) + '...',
+        salary: (j.annualSalaryMin && !isNaN(j.annualSalaryMin))
+          ? `$${Number(j.annualSalaryMin).toLocaleString()} - $${Number(j.annualSalaryMax || j.annualSalaryMin).toLocaleString()}`
+          : null,
+        tags: Array.isArray(j.jobIndustry) ? j.jobIndustry : [],
+        description: truncate(j.jobExcerpt),
         url: j.url,
         postedAt: j.pubDate,
         logo: j.companyLogo,
@@ -334,7 +346,7 @@ async function fetchHimalayasJobs(query) {
         platformColor: '#8b5cf6',
         salary: j.salary || null,
         tags: j.skills?.slice(0, 5) || [],
-        description: (j.description || '').replace(/<[^>]*>/g, '').substring(0, 200) + '...',
+        description: truncate(j.description),
         url: j.applicationLink || j.url || '#',
         postedAt: j.createdAt,
         logo: j.company?.logo || null,
@@ -370,21 +382,21 @@ app.get('/api/jobs', async (req, res) => {
 
   console.log(`🔍 Fetching jobs for: "${query}" [type: ${type}]`);
 
-  const queries = [query, 'AI video editor', 'video content creator AI', 'AI video producer'];
-  const allFetches = [];
-
-  for (const q of queries.slice(0, 2)) {
-    allFetches.push(
-      fetchRemotiveJobs(q),
-      fetchRemoteOKJobs(q),
-      fetchWWRJobs(),
-      fetchUpworkJobs(q),
-      fetchFreelancerJobs(q),
-      fetchJobicyJobs(q),
-      fetchHimalayasJobs(q),
-    );
-  }
-  allFetches.push(fetchJSearchJobs(query));
+  // Fetch from all sources in parallel
+  // Note: WWR is not query-dependent so we only call it once
+  const allFetches = [
+    fetchRemotiveJobs(query),
+    fetchRemoteOKJobs(query),
+    fetchWWRJobs(),                          // query-independent, call once
+    fetchUpworkJobs(query),
+    fetchFreelancerJobs(query),
+    fetchJobicyJobs(query),
+    fetchHimalayasJobs(query),
+    fetchJSearchJobs(query),
+    // Secondary query pass for Remotive & Upwork only (most query-sensitive)
+    fetchRemotiveJobs('AI video editor'),
+    fetchUpworkJobs('video content creator'),
+  ];
 
   const results = await Promise.allSettled(allFetches);
   let allJobs = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
