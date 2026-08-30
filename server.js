@@ -434,4 +434,18 @@ app.listen(PORT, () => {
   const hasKey = process.env.JSEARCH_API_KEY && process.env.JSEARCH_API_KEY !== 'your_jsearch_api_key_here';
   console.log(`🔑 JSearch API: ${hasKey ? '✅ Connected (LinkedIn/Indeed/Glassdoor)' : '⚠️  No key — add to .env for more jobs'}`);
   console.log(`\n🌐 Open http://localhost:${PORT} in your browser\n`);
+
+  // ─── Keep-alive ping (prevents Railway free tier sleep) ───────
+  const selfUrl = process.env.RAILWAY_PUBLIC_DOMAIN
+    ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}/api/status`
+    : `http://localhost:${PORT}/api/status`;
+
+  setInterval(async () => {
+    try {
+      await axios.get(selfUrl, { timeout: 10000 });
+      console.log(`💓 Keep-alive ping OK — ${new Date().toISOString()}`);
+    } catch (e) {
+      console.log(`⚠️  Keep-alive ping failed: ${e.message}`);
+    }
+  }, 5 * 60 * 1000); // every 5 minutes
 });

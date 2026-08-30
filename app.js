@@ -2,7 +2,7 @@
    AI Video Jobs — Frontend Logic
    ══════════════════════════════════════ */
 
-const API_BASE = 'http://localhost:3000/api';
+const API_BASE = '/api'; // relative URL — works on any device
 const BOOKMARK_KEY = 'ai_video_jobs_bookmarks';
 
 // ─── State ──────────────────────────────────
@@ -459,11 +459,18 @@ async function fetchJobs(forceRefresh = false) {
 
   try {
     if (forceRefresh) {
-      await fetch(`${API_BASE}/refresh`, { method: 'POST' });
+      const ctrl = new AbortController();
+      setTimeout(() => ctrl.abort(), 30000);
+      await fetch(`${API_BASE}/refresh`, { method: 'POST', signal: ctrl.signal }).catch(() => {});
     }
 
+    // 30-second timeout — gives server time to wake from sleep
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+
     const url = `${API_BASE}/jobs?query=${encodeURIComponent(state.searchQuery)}&type=${state.typeFilter}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
 
     if (!res.ok) throw new Error(`Server error: ${res.status}`);
 
@@ -479,7 +486,12 @@ async function fetchJobs(forceRefresh = false) {
   } catch (err) {
     console.error('Fetch error:', err);
     setStatus('offline');
-    showError(`Cannot connect to job server. Make sure the server is running on port 3000.\n\nError: ${err.message}`);
+    const isTimeout = err.name === 'AbortError';
+    showError(
+      isTimeout
+        ? 'Server is waking up — please wait a moment and try again.'
+        : 'Could not load jobs. Please check your connection and try again.'
+    );
   }
 }
 
