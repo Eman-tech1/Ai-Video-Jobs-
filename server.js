@@ -47,19 +47,50 @@ function normalizeJob(job) {
   };
 }
 
-function isAIVideoJob(title = '', description = '') {
-  const text = `${title} ${description}`.toLowerCase();
-  const keywords = [
-    'ai video', 'video ai', 'video creator', 'video creation', 'video editor',
-    'video production', 'ai content', 'video content', 'motion graphic',
-    'animation', 'video generative', 'sora', 'runway', 'pika', 'heygen',
-    'synthesia', 'video generation', 'ai animator', 'video marketing',
-    'reels', 'short-form video', 'youtube', 'tiktok video', 'video strategy',
-    'videographer', 'video specialist', 'video manager', 'video producer',
-    'ai generated video', 'generative video', 'text to video', 'video automation',
-    'video editing', 'after effects', 'premiere', 'davinci'
-  ];
-  return keywords.some(kw => text.includes(kw));
+// Strict AI video creation & directly related roles filter.
+// Prevents generic non-AI video roles (e.g. plain YouTube editors), generic tech/corp roles
+// (e.g. GitLab SWEs, Conveo data scientists), and company-name false positives (e.g. "Pika" engineers).
+function isAIVideoJob(title = '', description = '', tags = []) {
+  const cleanTitle = String(title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const cleanDesc = String(description || '').replace(/<[^>]*>/g, ' ').toLowerCase().replace(/\s+/g, ' ').trim();
+  const cleanTags = Array.isArray(tags)
+    ? tags.map(t => (typeof t === 'string' ? t : t?.name || '')).join(' ').toLowerCase()
+    : '';
+  const body = `${cleanDesc} ${cleanTags}`;
+
+  if (!cleanTitle) return false;
+
+  // 1. Reject freelancer self-promotion ads (offering services instead of hiring)
+  if (/^i\s+(provide|will|offer|am\s+a|can\s+create|can\s+edit)\b/i.test(cleanTitle)) {
+    return false;
+  }
+
+  // 2. Hard reject unrelated job families in the title
+  const excludedTitleRe = /\b(account\s+executive|sales\s+(rep|manager|development|lead)|sdr|bdr|recruiter|recruitment|people\s+operations|human\s+resources|customer\s+(service|support|success)|service\s+desk|office\s+assistant|solicitor|lawyer|attorney|paralegal|accountant|bookkeeper|payments?\s+operations|physiologist|cardiac|patient\s+care|security\s+systems|data\s+scientist|data\s+analyst|data\s+engineer|product\s+manager|project\s+manager|program\s+manager|product\s+designer|brand\s+designer|graphic\s+designer(?!.*ai\s*video)|ui\/?ux|backend\s+engineer|frontend\s+engineer|full[- ]?stack|software\s+engineer|research\s+engineer|video\s+vision|computer\s+vision|video\s+collection|ai\s+trainer|rails\s+engineer|wordpress|unity\s+(dev|multiplayer)|growth\s+engineer|engineering\s+manager|head\s+of\s+engineer\w*|staff\s+engineer|principal\s+engineer|field\s+application|support\s+engineer|seo|search\s+rankings?|link\s+building|chatbot|booking\s+prompt|audio\s+echo|tutor|annotator|physical\s+ai|rigger|matte\s+painter|concept\s+art\w*|model\s+artist|storyboard\s+artist)\b/i;
+  if (excludedTitleRe.test(cleanTitle)) {
+    return false;
+  }
+
+  // 3. Direct AI + Video match in the title (strongest signal)
+  const titleHasAI = /\b(ai|gen[- ]?ai|generative\s+ai|artificial\s+intelligence|sora|runway|kling|heygen|synthesia|veo|luma|pika|hailuo|minimax|comfyui|d-id)\b/i.test(cleanTitle);
+  const titleHasVideo = /\b(video|videos|videograph\w*|reels?|short[- ]?form|vsl|ugc|music\s+video|film\w*|cinema\w*|cinematic|animat\w*|motion\s+graphic\w*|motion\s+design\w*|vfx|storybook|avatar|talking\s+head|text[- ]to[- ]video|image[- ]to[- ]video|video[- ]to[- ]video)\b/i.test(cleanTitle);
+
+  if (titleHasAI && titleHasVideo) {
+    return true;
+  }
+
+  // 4. Reject if title has NO video/creative-production role word at all
+  //    (blocks generic "Social Media Manager", "Content Writer", "Marketing Lead", etc.
+  //    that only mention AI video in boilerplate company descriptions)
+  if (!titleHasVideo) {
+    return false;
+  }
+
+  // 5. Title has a video role word: require explicit AI video tool or phrase in description/tags
+  const aiVideoPhraseRe = /\b(ai[- ]generated\s+video\w*|ai[- ]video\s*(creation|generation|editing|editor|creator|producer|production|generator|content|ads?|workflows?|tools?|specialist|pipeline|eval\w*|training|reels?|ugc)?|video[- ]ai|generative\s+(ai\s+)?video\w*|gen[- ]?ai\s+video\w*|text[- ]to[- ]video|image[- ]to[- ]video|video[- ]to[- ]video|ai\s+ugc|ai\s+reels?|ai\s+film\w*|ai\s+animat\w*|ai\s+avatar\w*|ai\s+cinematic|ai\s+lip[- ]?sync|lip[- ]?sync\s+ai)\b/i;
+  const aiVideoToolRe = /\b(heygen|synthesia|kling(\s+ai)?|veo\s*[23]?|sora(\s+2)?|runway\s*(ml|gen[- ]?[234]|ai)|luma\s*(dream\s*machine|ray|ai)|pika\s*(labs|art|ai)|hailuo|minimax\s*(video|hailuo)|wan\s*2\.\d|seedance|midjourney\s+video|capcut\s+ai|d-id|colossyan|elai\.io|invideo\s+ai|pictory|fliki|opus\s*clip|submagic|krea(\.ai)?|hedra|comfyui|stable\s+video)\b/i;
+
+  return aiVideoPhraseRe.test(body) || aiVideoToolRe.test(body);
 }
 
 // ─── Source 1: Remotive (Free API) ───────────────────────────
@@ -71,7 +102,7 @@ async function fetchRemotiveJobs(query) {
     });
     const jobs = res.data?.jobs || [];
     return jobs
-      .filter(j => isAIVideoJob(j.title, j.description))
+      .filter(j => isAIVideoJob(j.title, j.description, j.tags))
       .map(j => normalizeJob({
         id: `remotive-${j.id}`,
         title: j.title,
@@ -103,7 +134,7 @@ async function fetchRemoteOKJobs(query) {
     });
     const jobs = (res.data || []).filter(j => j.position); // skip legal notice at index 0
     return jobs
-      .filter(j => isAIVideoJob(j.position, j.description))
+      .filter(j => isAIVideoJob(j.position, j.description, j.tags))
       .slice(0, 30)
       .map(j => normalizeJob({
         id: `remoteok-${j.id}`,
@@ -141,29 +172,34 @@ async function fetchUpworkJobs(query) {
     });
     const parsed = await xml2js.parseStringPromise(res.data);
     const items = parsed?.rss?.channel?.[0]?.item || [];
-    return items.map(item => {
-      const title = item.title?.[0] || 'Upwork Gig';
-      const desc = (item.description?.[0] || '').replace(/<[^>]*>/g, '').substring(0, 200) + '...';
-      const link = item.link?.[0] || '#';
-      const pubDate = item.pubDate?.[0] || new Date().toISOString();
-      const budget = item['budget']?.[0] || null;
-      const safeLink = link && link !== '#' ? link : '';
-      return normalizeJob({
-        id: `upwork-${safeLink ? Buffer.from(safeLink).toString('base64').substring(0, 12) : Date.now()}`,
-        title,
-        company: 'Upwork Client',
-        location: 'Remote',
-        type: 'Freelance',
-        platform: 'Upwork',
-        platformColor: '#14a800',
-        salary: budget,
-        tags: ['freelance', 'video'],
-        description: truncate(desc),
-        url: safeLink || '#',
-        postedAt: pubDate,
-        isFreelance: true,
+    return items
+      .map(item => {
+        const title = item.title?.[0] || 'Upwork Gig';
+        const rawDesc = item.description?.[0] || '';
+        const link = item.link?.[0] || '#';
+        const pubDate = item.pubDate?.[0] || new Date().toISOString();
+        const budget = item['budget']?.[0] || null;
+        return { title, rawDesc, link, pubDate, budget };
+      })
+      .filter(item => isAIVideoJob(item.title, item.rawDesc, ['upwork']))
+      .map(item => {
+        const safeLink = item.link && item.link !== '#' ? item.link : '';
+        return normalizeJob({
+          id: `upwork-${safeLink ? Buffer.from(safeLink).toString('base64').substring(0, 12) : Date.now()}`,
+          title: item.title,
+          company: 'Upwork Client',
+          location: 'Remote',
+          type: 'Freelance',
+          platform: 'Upwork',
+          platformColor: '#14a800',
+          salary: item.budget,
+          tags: ['freelance', 'ai video'],
+          description: truncate(item.rawDesc),
+          url: safeLink || '#',
+          postedAt: item.pubDate,
+          isFreelance: true,
+        });
       });
-    });
   } catch (e) {
     console.warn('Upwork RSS fetch failed:', e.message);
     return [];
@@ -184,7 +220,7 @@ async function fetchFreelancerJobs(query) {
     });
     const projects = res.data?.result?.projects || [];
     return projects
-      .filter(p => isAIVideoJob(p.title, p.description))
+      .filter(p => isAIVideoJob(p.title, p.description, p.jobs?.map(j => j.name) || []))
       .map(p => normalizeJob({
         id: `freelancer-${p.id}`,
         title: p.title,
@@ -231,7 +267,9 @@ async function fetchJSearchJobs(query) {
       timeout: 10000,
     });
     const jobs = res.data?.data || [];
-    return jobs.map(j => normalizeJob({
+    return jobs
+      .filter(j => isAIVideoJob(j.job_title, j.job_description, j.job_required_skills || []))
+      .map(j => normalizeJob({
       id: `jsearch-${j.job_id}`,
       title: j.job_title,
       company: j.employer_name,
@@ -242,7 +280,7 @@ async function fetchJSearchJobs(query) {
         j.job_publisher === 'Indeed' ? '#003a9b' : '#6366f1',
       salary: j.job_min_salary ? `$${j.job_min_salary.toLocaleString()} - $${j.job_max_salary?.toLocaleString()}` : null,
       tags: j.job_required_skills?.slice(0, 5) || [],
-      description: (j.job_description || '').substring(0, 200) + '...',
+      description: truncate(j.job_description),
       url: j.job_apply_link,
       postedAt: j.job_posted_at_datetime_utc,
       logo: j.employer_logo,
@@ -262,26 +300,31 @@ async function fetchWWRJobs() {
     const parsed = await xml2js.parseStringPromise(res.data);
     const items = parsed?.rss?.channel?.[0]?.item || [];
     return items
-      .filter(item => isAIVideoJob(item.title?.[0] || '', item.description?.[0] || ''))
+      .filter(item => {
+        const rawTitle = item.title?.[0] || '';
+        // Strip company prefix ("Company Name: Role Title") so company names like "Lightbox Animation" don't false-match
+        const roleTitle = rawTitle.includes(':') ? rawTitle.split(':').slice(1).join(':').trim() : rawTitle;
+        return isAIVideoJob(roleTitle, item.description?.[0] || '', []);
+      })
       .map(item => {
         const title = item.title?.[0] || '';
         const region = item.region?.[0] || 'Worldwide';
-        const desc = (item.description?.[0] || '').replace(/<[^>]*>/g, '').substring(0, 200) + '...';
+        const rawDesc = item.description?.[0] || '';
         const rawLink = item.link?.[0] || '#';
         // Some RSS feeds return absolute URLs, others return paths
         const fullUrl = rawLink.startsWith('http') ? rawLink : `https://weworkremotely.com${rawLink}`;
         return normalizeJob({
           id: `wwr-${rawLink !== '#' ? Buffer.from(rawLink).toString('base64').substring(0, 12) : Date.now()}`,
-          title: title.replace(/^[\w\W]+?:/, '').trim(),
-          company: title.split(':')[0]?.trim() || 'WWR Company',
+          title: title.includes(':') ? title.split(':').slice(1).join(':').trim() : title.trim(),
+          company: title.includes(':') ? title.split(':')[0]?.trim() : 'WWR Company',
           location: region,
           type: 'Remote',
           platform: 'WeWorkRemotely',
           platformColor: '#1d72aa',
-          description: truncate(desc),
+          description: truncate(rawDesc),
           url: fullUrl,
           postedAt: item.pubDate?.[0] || new Date().toISOString(),
-          tags: ['remote', 'design'],
+          tags: ['remote', 'ai video'],
           isFreelance: false,
         });
       });
@@ -300,7 +343,7 @@ async function fetchJobicyJobs(query) {
     });
     const jobs = res.data?.jobs || [];
     return jobs
-      .filter(j => isAIVideoJob(j.jobTitle, j.jobExcerpt))
+      .filter(j => isAIVideoJob(j.jobTitle, j.jobDescription || j.jobExcerpt, j.jobIndustry || []))
       .map(j => normalizeJob({
         id: `jobicy-${j.id}`,
         title: j.jobTitle,
@@ -328,30 +371,46 @@ async function fetchJobicyJobs(query) {
 // ─── Source 8: Himalayas (Remote Jobs) ───────────────────────
 async function fetchHimalayasJobs(query) {
   try {
-    const res = await axios.get('https://himalayas.app/api/jobs', {
-      params: { q: query, limit: 30 },
+    const res = await axios.get('https://himalayas.app/jobs/api/search', {
+      params: { q: query },
       headers: { 'User-Agent': 'AIVideoJobsApp/1.0' },
       timeout: 8000,
     });
     const jobs = res.data?.jobs || [];
     return jobs
-      .filter(j => isAIVideoJob(j.title, j.description))
-      .map(j => normalizeJob({
-        id: `himalayas-${j.id}`,
-        title: j.title,
-        company: j.company?.name || 'Himalayas Company',
-        location: j.location || 'Remote',
-        type: 'Remote',
-        platform: 'Himalayas',
-        platformColor: '#8b5cf6',
-        salary: j.salary || null,
-        tags: j.skills?.slice(0, 5) || [],
-        description: truncate(j.description),
-        url: j.applicationLink || j.url || '#',
-        postedAt: j.createdAt,
-        logo: j.company?.logo || null,
-        isFreelance: false,
-      }));
+      .filter(j => {
+        const tags = (j.categories || []).map(c => c.replace(/-/g, ' '));
+        return isAIVideoJob(j.title, `${j.excerpt || ''} ${j.description || ''}`, tags);
+      })
+      .map(j => {
+        const rawLink = j.applicationLink || j.guid || '#';
+        const postedMs = typeof j.pubDate === 'number'
+          ? (j.pubDate < 1e12 ? j.pubDate * 1000 : j.pubDate)
+          : Date.parse(j.pubDate) || Date.now();
+        const location = Array.isArray(j.locationRestrictions) && j.locationRestrictions.length > 0
+          ? j.locationRestrictions.slice(0, 2).join(', ') + (j.locationRestrictions.length > 2 ? ' +' : '')
+          : 'Worldwide';
+        const salary = (j.minSalary && !isNaN(j.minSalary))
+          ? `${j.currency ? j.currency + ' ' : '$'}${Number(j.minSalary).toLocaleString()}${j.maxSalary ? ' - ' + Number(j.maxSalary).toLocaleString() : ''}${j.salaryPeriod ? ' / ' + j.salaryPeriod : ''}`
+          : null;
+        const idSlug = j.guid ? Buffer.from(j.guid).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(-16) : Date.now();
+        return normalizeJob({
+          id: `himalayas-${idSlug}`,
+          title: j.title,
+          company: j.companyName || 'Himalayas Company',
+          location,
+          type: j.employmentType && /contract|freelance/i.test(j.employmentType) ? 'Contract' : 'Remote',
+          platform: 'Himalayas',
+          platformColor: '#8b5cf6',
+          salary,
+          tags: (j.categories || []).slice(0, 5).map(c => c.replace(/-/g, ' ')),
+          description: truncate(j.excerpt || j.description),
+          url: rawLink,
+          postedAt: new Date(postedMs).toISOString(),
+          logo: j.companyLogo || null,
+          isFreelance: !!(j.employmentType && /freelance/i.test(j.employmentType)),
+        });
+      });
   } catch (e) {
     console.warn('Himalayas fetch failed:', e.message);
     return [];
@@ -382,20 +441,29 @@ app.get('/api/jobs', async (req, res) => {
 
   console.log(`🔍 Fetching jobs for: "${query}" [type: ${type}]`);
 
-  // Fetch from all sources in parallel
-  // Note: WWR is not query-dependent so we only call it once
+  // Fetch from all sources in parallel using AI-video-specific queries
+  // (Single AI video tool names work much better on Freelancer.com than multi-word OR queries.)
   const allFetches = [
     fetchRemotiveJobs(query),
     fetchRemoteOKJobs(query),
-    fetchWWRJobs(),                          // query-independent, call once
+    fetchWWRJobs(),
     fetchUpworkJobs(query),
-    fetchFreelancerJobs(query),
-    fetchJobicyJobs(query),
-    fetchHimalayasJobs(query),
     fetchJSearchJobs(query),
-    // Secondary query pass for Remotive & Upwork only (most query-sensitive)
-    fetchRemotiveJobs('AI video editor'),
-    fetchUpworkJobs('video content creator'),
+    // Himalayas (working /jobs/api/search endpoint)
+    fetchHimalayasJobs(query),
+    fetchHimalayasJobs('AI video editor'),
+    fetchHimalayasJobs('generative AI video'),
+    // Freelancer.com targeted AI video tool queries (high precision!)
+    fetchFreelancerJobs('heygen'),
+    fetchFreelancerJobs('runway'),
+    fetchFreelancerJobs('kling'),
+    fetchFreelancerJobs('veo'),
+    fetchFreelancerJobs('luma'),
+    fetchFreelancerJobs('sora'),
+    fetchFreelancerJobs('synthesia'),
+    fetchFreelancerJobs(query),
+    // Jobicy
+    fetchJobicyJobs(query),
   ];
 
   const results = await Promise.allSettled(allFetches);
