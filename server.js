@@ -481,7 +481,10 @@ app.get('/api/jobs', async (req, res) => {
   // Sort by newest first
   deduplicated.sort((a, b) => new Date(b.postedAt) - new Date(a.postedAt));
 
-  cache.set(cacheKey, deduplicated);
+  // Only cache non-empty results so transient network blips don't poison the cache for 10 mins
+  if (deduplicated.length > 0) {
+    cache.set(cacheKey, deduplicated);
+  }
   console.log(`✅ Found ${deduplicated.length} jobs`);
 
   res.json({
