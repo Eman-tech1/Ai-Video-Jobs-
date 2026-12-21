@@ -440,24 +440,29 @@ app.get('/api/status', (req, res) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`\n🚀 AI Video Jobs Server running at http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n🚀 AI Video Jobs Server running on port ${PORT}`);
   console.log(`📡 Sources: Remotive, RemoteOK, WeWorkRemotely, Upwork, Freelancer, Jobicy, Himalayas, JSearch`);
   const hasKey = process.env.JSEARCH_API_KEY && process.env.JSEARCH_API_KEY !== 'your_jsearch_api_key_here';
   console.log(`🔑 JSearch API: ${hasKey ? '✅ Connected (LinkedIn/Indeed/Glassdoor)' : '⚠️  No key — add to .env for more jobs'}`);
   console.log(`\n🌐 Open http://localhost:${PORT} in your browser\n`);
 
-  // ─── Keep-alive ping (prevents Railway free tier sleep) ───────
-  const selfUrl = process.env.RAILWAY_PUBLIC_DOMAIN
-    ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}/api/status`
-    : `http://localhost:${PORT}/api/status`;
+  // ─── Keep-alive ping (only when deployed with a public URL) ─
+  const publicBase =
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.SELF_URL ||
+    (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : null);
 
-  setInterval(async () => {
-    try {
-      await axios.get(selfUrl, { timeout: 10000 });
-      console.log(`💓 Keep-alive ping OK — ${new Date().toISOString()}`);
-    } catch (e) {
-      console.log(`⚠️  Keep-alive ping failed: ${e.message}`);
-    }
-  }, 5 * 60 * 1000); // every 5 minutes
+  if (publicBase) {
+    const selfUrl = `${publicBase.replace(/\/+$/, '')}/api/status`;
+    console.log(`💓 Keep-alive enabled for ${selfUrl}`);
+    setInterval(async () => {
+      try {
+        await axios.get(selfUrl, { timeout: 10000 });
+        console.log(`💓 Keep-alive ping OK — ${new Date().toISOString()}`);
+      } catch (e) {
+        console.log(`⚠️  Keep-alive ping failed: ${e.message}`);
+      }
+    }, 10 * 60 * 1000); // every 10 minutes
+  }
 });

@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: ai-video-jobs
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/status
+    envVars:
+      - key: NODE_ENV
+        value: production
