@@ -79,8 +79,11 @@ function toggleBookmark(jobId, cardEl) {
     cardEl.querySelector('.btn-bookmark')?.classList.add('active');
   }
   saveBookmarks();
-  // Update all cards with same jobId
-  document.querySelectorAll(`[data-job-id="${jobId}"] .btn-bookmark`).forEach(btn => {
+  // Update all cards with same jobId (safe against special characters in IDs)
+  document.querySelectorAll('.job-card').forEach(card => {
+    if (card.dataset.jobId !== jobId) return;
+    const btn = card.querySelector('.btn-bookmark');
+    if (!btn) return;
     if (state.bookmarks.has(jobId)) btn.classList.add('active');
     else btn.classList.remove('active');
   });
@@ -142,13 +145,28 @@ async function toggleNotifications() {
   }
 }
 
-function sendBrowserNotification(newCount) {
-  if (!state.notificationsEnabled || Notification.permission !== 'granted') return;
-  new Notification('🎬 New AI Video Jobs Found!', {
-    body: `${newCount} new job${newCount > 1 ? 's' : ''} just appeared. Click to view them.`,
-    icon: '🎬',
+async function sendBrowserNotification(newCount) {
+  if (!state.notificationsEnabled || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const title = '🎬 New AI Video Jobs Found!';
+  const options = {
+    body: `${newCount} new job${newCount > 1 ? 's' : ''} just appeared. Tap to view them.`,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: 'ai-video-jobs',
-  });
+  };
+  try {
+    // Service worker notifications are required on mobile browsers (e.g. Android Chrome)
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, options);
+        return;
+      }
+    }
+    new Notification(title, options);
+  } catch (err) {
+    console.warn('Browser notification skipped:', err.message);
+  }
 }
 
 // ─── Auto-Refresh ──────────────────────────────
@@ -228,8 +246,10 @@ function exportToCSV() {
   const a = document.createElement('a');
   a.href = url;
   a.download = `ai-video-jobs-${new Date().toISOString().split('T')[0]}.csv`;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 
   showToast('📅', 'Export Complete', `${jobsToExport.length} jobs saved as CSV.`);
 }
@@ -253,9 +273,10 @@ function timeAgo(dateStr) {
   try {
     const now = new Date();
     const then = new Date(dateStr);
-    const diff = now - then;
+    if (isNaN(then.getTime())) return 'Recently';
+    const diff = Math.max(0, now - then);
     const mins = Math.floor(diff / 60000);
-    if (mins < 60) return `${mins}m ago`;
+    if (mins < 60) return `${Math.max(1, mins)}m ago`;
     const hrs = Math.floor(mins / 60);
     if (hrs < 24) return `${hrs}h ago`;
     const days = Math.floor(hrs / 24);
@@ -581,12 +602,14 @@ function stopRefreshSpin() {
 // ─── Event Listeners ──────────────────────────
 $btnSearch.addEventListener('click', () => {
   state.searchQuery = $searchInput.value.trim() || 'AI video creation';
+  $searchInput.blur(); // dismiss mobile keyboard to show results
   fetchJobs();
 });
 
 $searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     state.searchQuery = $searchInput.value.trim() || 'AI video creation';
+    $searchInput.blur(); // dismiss mobile keyboard to show results
     fetchJobs();
   }
 });
@@ -656,6 +679,11 @@ $btnAutoRefresh.addEventListener('click', toggleAutoRefresh);
 // ─── Init ─────────────────────────────────────
 async function init() {
   loadBookmarks();
+
+  // Register lightweight service worker for mobile install & notifications
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
 
   // Check server status first
   const status = await checkStatus();
